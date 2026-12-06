@@ -184,9 +184,7 @@ pipeline {
         always {
             script {
                 env.BUILD_DURATION_SEC =
-                    String.valueOf(
-                        Math.round(currentBuild.duration / 1000.0)
-                    )
+                    String.valueOf((currentBuild.duration / 1000L).longValue())
 
                 env.FINAL_STATUS =
                     currentBuild.currentResult ?: 'UNKNOWN'
