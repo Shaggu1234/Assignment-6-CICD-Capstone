@@ -1,0 +1,27 @@
+version: 0.0
+
+os: linux
+
+files:
+  - source: image-uri.txt
+    destination: /opt/assignment6
+
+  - source: hooks/
+    destination: /opt/assignment6/hooks/
+
+hooks:
+
+  BeforeInstall:
+    - location: hooks/before_install.sh
+      timeout: 120
+      runas: root
+
+  AfterInstall:
+    - location: hooks/start_container.sh
+      timeout: 300
+      runas: root
+
+  ValidateService:
+    - location: hooks/validate.sh
+      timeout: 120
+      runas: root
