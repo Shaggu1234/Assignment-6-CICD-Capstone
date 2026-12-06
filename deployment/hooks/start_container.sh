@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-REGION="ap-south-1"
+REGION="us-east-1"
 
 IMAGE_URI=$(cat /opt/assignment6/image-uri.txt)
 
