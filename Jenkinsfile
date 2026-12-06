@@ -8,7 +8,7 @@ pipeline {
     }
 
     environment {
-        AWS_DEFAULT_REGION = 'ap-south-1'
+        AWS_DEFAULT_REGION = 'us-east-1'
         ECR_REPOSITORY = 'assignment6-app'
         CFN_STACK = 'Assignment6-Infrastructure'
         CODEDEPLOY_APP = 'Assignment6-Capstone-App'
