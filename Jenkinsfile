@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -9,43 +8,46 @@ pipeline {
 
     environment {
         AWS_DEFAULT_REGION = 'us-east-1'
-        ECR_REPOSITORY = 'assignment6-app'
+        AWS_PAGER = ''
+        ECR_REPOSITORY = 'ecommerce-application'
         CFN_STACK = 'Assignment6-Infrastructure'
         CODEDEPLOY_APP = 'Assignment6-Capstone-App'
         CODEDEPLOY_GROUP = 'Assignment6-Production'
         AUDIT_TABLE = 'Assignment6-Audit-Logs'
+
+        S3_BUCKET = 'assignment6-codedeploy-12345'
+        VPC_ID = 'vpc-05a0b5512d31cf206'
+        SUBNET_ID = 'subnet-0c1a486a2a6524e76'
+        KEY_NAME = 'cicd'
+        MY_IP = '45.127.46.102/32'
     }
 
     stages {
-
-        stage('Stage 1 - Checkout') {
+        stage('1 - Checkout') {
             steps {
                 checkout scm
-
                 script {
                     env.COMMIT_SHA = sh(
                         script: 'git rev-parse HEAD',
                         returnStdout: true
                     ).trim()
-
-                    env.DEPLOYER =
-                        env.BUILD_USER_ID ?: 'jenkins'
+                    env.DEPLOYER = env.BUILD_USER_ID ?: 'jenkins'
                 }
             }
         }
 
-        stage('Linting') {
+        stage('2 - Linting') {
             steps {
                 sh '''
                     python3 -m venv .venv
                     . .venv/bin/activate
-                    pip install -r requirements.txt
-                    ruff check app tests
+                    pip install -r requirements-dev.txt
+                    flake8 app tests --max-line-length=120
                 '''
             }
         }
 
-        stage('Unit Testing') {
+        stage('3 - Unit Testing') {
             steps {
                 sh '''
                     . .venv/bin/activate
@@ -54,7 +56,7 @@ pipeline {
             }
         }
 
-        stage('Docker Build') {
+        stage('4 - Docker Build') {
             steps {
                 script {
                     env.ACCOUNT_ID = sh(
@@ -62,21 +64,17 @@ pipeline {
                         returnStdout: true
                     ).trim()
 
-                    env.ECR_URI =
-                        "${env.ACCOUNT_ID}.dkr.ecr.${env.AWS_DEFAULT_REGION}.amazonaws.com/${env.ECR_REPOSITORY}"
-
+                    env.ECR_REGISTRY = "${env.ACCOUNT_ID}.dkr.ecr.${env.AWS_DEFAULT_REGION}.amazonaws.com"
+                    env.ECR_URI = "${env.ECR_REGISTRY}/${env.ECR_REPOSITORY}"
                     env.IMAGE_TAG = env.COMMIT_SHA.take(12)
-                    env.IMAGE_URI =
-                        "${env.ECR_URI}:${env.IMAGE_TAG}"
+                    env.IMAGE_URI = "${env.ECR_URI}:${env.IMAGE_TAG}"
                 }
 
-                sh '''
-                    docker build -t "$IMAGE_URI" .
-                '''
+                sh 'docker build -t "$IMAGE_URI" .'
             }
         }
 
-        stage('Security Vulnerability Scan') {
+        stage('5 - Trivy Security Scan') {
             steps {
                 sh '''
                     trivy image \
@@ -88,25 +86,22 @@ pipeline {
             }
         }
 
-        stage('Stage 2 - Push to Amazon ECR') {
+        stage('6 - Push Image to ECR') {
             steps {
                 sh '''
-                    aws ecr get-login-password \
-                    --region "$AWS_DEFAULT_REGION" |
-                    docker login \
-                    --username AWS \
-                    --password-stdin "$ECR_URI"
+                    aws ecr get-login-password --region "$AWS_DEFAULT_REGION" |
+                    docker login --username AWS --password-stdin "$ECR_REGISTRY"
 
                     docker push "$IMAGE_URI"
                 '''
             }
         }
 
-        stage('Stage 3 - CloudFormation Provisioning') {
+        stage('7 - CloudFormation Provisioning') {
             steps {
                 sh '''
                     aws cloudformation deploy \
-                      --template-file infrastructure/infrastructure.yaml \
+                      --template-file infrastructure/assignment6-infrastructure.yaml \
                       --stack-name "$CFN_STACK" \
                       --parameter-overrides \
                         VpcId="$VPC_ID" \
@@ -114,38 +109,33 @@ pipeline {
                         KeyName="$KEY_NAME" \
                         MyIP="$MY_IP" \
                       --capabilities CAPABILITY_IAM \
+                      --no-fail-on-empty-changeset \
                       --region "$AWS_DEFAULT_REGION"
                 '''
             }
         }
 
-        stage('Prepare Deployment Package') {
+        stage('8 - Prepare CodeDeploy Package') {
             steps {
                 sh '''
-                    mkdir -p deployment/hooks
-
-                    printf '%s' "$IMAGE_URI" \
-                    > deployment/image-uri.txt
-
+                    printf '%s' "$IMAGE_URI" > deployment/image-uri.txt
                     chmod +x deployment/hooks/*.sh
-
                     cd deployment
                     zip -r ../assignment6-deployment.zip .
-                    cd ..
                 '''
             }
         }
 
-        stage('Upload Revision to S3') {
+        stage('9 - Upload Package to S3') {
             steps {
                 sh '''
                     aws s3 cp assignment6-deployment.zip \
-                    "s3://$S3_BUCKET/releases/$BUILD_NUMBER/assignment6.zip"
+                      "s3://$S3_BUCKET/releases/$BUILD_NUMBER/assignment6.zip"
                 '''
             }
         }
 
-        stage('Stage 4 - CodeDeploy Rolling Deployment') {
+        stage('10 - CodeDeploy Rolling Deployment') {
             steps {
                 script {
                     env.DEPLOYMENT_ID = sh(
@@ -165,16 +155,16 @@ pipeline {
 
                 sh '''
                     aws deploy wait deployment-successful \
-                    --deployment-id "$DEPLOYMENT_ID"
+                      --deployment-id "$DEPLOYMENT_ID"
                 '''
             }
         }
 
-        stage('Deployment Verification') {
+        stage('11 - Verify Deployment') {
             steps {
                 sh '''
                     aws deploy get-deployment \
-                    --deployment-id "$DEPLOYMENT_ID"
+                      --deployment-id "$DEPLOYMENT_ID"
                 '''
             }
         }
@@ -183,27 +173,22 @@ pipeline {
     post {
         always {
             script {
-                env.BUILD_DURATION_SEC =
-                    String.valueOf((currentBuild.duration / 1000L).longValue())
-
-                env.FINAL_STATUS =
-                    currentBuild.currentResult ?: 'UNKNOWN'
-
-                env.AUDIT_DEPLOYER =
-                    env.BUILD_USER_ID ?: 'jenkins'
+                env.BUILD_DURATION_SEC = String.valueOf(
+                    (currentBuild.duration / 1000L).longValue()
+                )
+                env.FINAL_STATUS = currentBuild.currentResult ?: 'UNKNOWN'
             }
 
             sh '''
                 python3 - <<'PY'
 import json
 import os
-import subprocess
 from datetime import datetime, timezone
 
 item = {
     "build_id": {"S": os.environ.get("BUILD_TAG", "unknown")},
     "commit_sha": {"S": os.environ.get("COMMIT_SHA", "unknown")},
-    "deployer": {"S": os.environ.get("AUDIT_DEPLOYER", "jenkins")},
+    "deployer": {"S": os.environ.get("DEPLOYER", "jenkins")},
     "timestamp": {"S": datetime.now(timezone.utc).isoformat()},
     "build_duration": {"N": os.environ.get("BUILD_DURATION_SEC", "0")},
     "deployment_status": {"S": os.environ.get("FINAL_STATUS", "UNKNOWN")},
@@ -217,7 +202,7 @@ PY
                 aws dynamodb put-item \
                   --table-name "$AUDIT_TABLE" \
                   --item file://audit-item.json \
-                  --region "$AWS_DEFAULT_REGION" || true
+                  --region "$AWS_DEFAULT_REGION"
             '''
         }
     }

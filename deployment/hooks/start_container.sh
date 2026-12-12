@@ -24,7 +24,7 @@ echo "Starting new application container"
 
 docker run -d \
 --restart always \
--p 80:5000 \
+-p 80:8080 \
 --name assignment6-app \
 "$IMAGE_URI"
 
